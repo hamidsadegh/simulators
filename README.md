@@ -1,6 +1,7 @@
 # Cisco Show Command Simulators
 
 Local SSH simulators for Cisco IOS, IOS-XE, and NX-OS read-only diagnostics.
+Supports both SSH exec requests and interactive PTY/shell connections with Cisco prompts.
 
 ## Start a Simulator
 
@@ -36,6 +37,19 @@ ssh -p 2222 admin@127.0.0.1 "show version"
 ssh -p 2222 admin@127.0.0.1 "show interfaces status"
 ssh -p 2223 admin@127.0.0.1 "show vpc"
 ```
+
+To use an interactive terminal:
+
+```bash
+ssh -p 2222 admin@127.0.0.1
+```
+
+The shell supports command echo, backspace, Ctrl+C, terminal resize, paging/width
+setup commands, and logout. Unknown commands, including configuration and
+destructive commands, return a Cisco-style error. Netmiko can use the appropriate
+`cisco_ios`, `cisco_xe`, or `cisco_nxos` device type with the simulator port.
+The generated host key changes on restart; use the current simulator key in
+the lab client's trust store.
 
 ## Data Files
 

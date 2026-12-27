@@ -331,7 +331,7 @@ class CiscoCommandSimulator:
 
     def execute(self, command: str) -> CommandResult:
         normalized = _normalize_command(command)
-        if not normalized:
+        if not normalized or re.fullmatch(r"terminal width [0-9]{1,3}", normalized):
             return CommandResult(stdout="")
         exact_result = self.profile.command_table.get(normalized)
         if exact_result is not None:
@@ -346,7 +346,7 @@ class _ServerInterface(paramiko.ServerInterface):
     def __init__(self, username: str, password: str):
         self.username = username
         self.password = password
-        self._commands: dict[int, str] = {}
+        self._requests: dict[int, tuple[str, str]] = {}
         self._events: dict[int, threading.Event] = {}
 
     def check_auth_password(self, username: str, password: str):
@@ -362,20 +362,33 @@ class _ServerInterface(paramiko.ServerInterface):
             return paramiko.OPEN_SUCCEEDED
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
-    def check_channel_exec_request(self, channel, command: bytes):
-        channel_id = channel.get_id()
-        self._commands[channel_id] = command.decode(errors="replace")
-        self._events.setdefault(channel_id, threading.Event()).set()
+    def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes):
         return True
 
-    def wait_for_command(self, channel_id: int, timeout: float = 5.0) -> str | None:
+    def check_channel_window_change_request(self, channel, width, height, pixelwidth, pixelheight):
+        return True
+
+    def check_channel_shell_request(self, channel):
+        self._set_request(channel, "shell", "")
+        return True
+
+    def check_channel_exec_request(self, channel, command: bytes):
+        self._set_request(channel, "exec", command.decode(errors="replace"))
+        return True
+
+    def _set_request(self, channel, kind, command):
+        channel_id = channel.get_id()
+        self._requests[channel_id] = (kind, command)
+        self._events.setdefault(channel_id, threading.Event()).set()
+
+    def wait_for_request(self, channel_id: int, timeout: float = 5.0) -> tuple[str, str] | None:
         event = self._events.setdefault(channel_id, threading.Event())
         if not event.wait(timeout=timeout):
             return None
-        return self._commands.get(channel_id)
+        return self._requests.get(channel_id)
 
-    def clear_command(self, channel_id: int) -> None:
-        self._commands.pop(channel_id, None)
+    def clear_request(self, channel_id: int) -> None:
+        self._requests.pop(channel_id, None)
         self._events.pop(channel_id, None)
 
 
@@ -451,23 +464,79 @@ class SimulatorServer:
                 if channel is None:
                     continue
                 channel_id = channel.get_id()
-                command = server.wait_for_command(channel_id, timeout=5.0)
-                if command is None:
-                    channel.send_stderr("No command received\n")
-                    channel.send_exit_status(1)
+                try:
+                    request = server.wait_for_request(channel_id, timeout=5.0)
+                    if request is None:
+                        channel.send_stderr("No command received\n")
+                        channel.send_exit_status(1)
+                    elif request[0] == "shell":
+                        self._handle_shell(channel)
+                    else:
+                        result = self.simulator.execute(request[1])
+                        if result.stdout:
+                            channel.sendall(result.stdout.encode())
+                        if result.stderr:
+                            channel.sendall_stderr(result.stderr.encode())
+                        channel.send_exit_status(result.exit_status)
+                finally:
                     channel.close()
-                    continue
-                result = self.simulator.execute(command)
-                if result.stdout:
-                    channel.sendall(result.stdout.encode())
-                if result.stderr:
-                    channel.sendall_stderr(result.stderr.encode())
-                channel.send_exit_status(result.exit_status)
-                channel.close()
-                server.clear_command(channel_id)
+                    server.clear_request(channel_id)
+        except (EOFError, OSError, paramiko.SSHException):
+            # A client may close a transport during authentication or terminal IO.
+            pass
         finally:
             transport.close()
             client_sock.close()
+
+    def _handle_shell(self, channel: paramiko.Channel) -> None:
+        prompt = self.profile.prompt.encode()
+        channel.settimeout(0.5)
+        channel.sendall(prompt)
+        line = bytearray()
+        after_cr = False
+
+        while not self._stop_event.is_set() and not channel.closed:
+            try:
+                data = channel.recv(4096)
+            except socket.timeout:
+                continue
+            if not data:
+                return
+
+            for byte in data:
+                if byte == 10 and after_cr:
+                    after_cr = False
+                    continue
+                after_cr = byte == 13
+                if byte in (10, 13):
+                    channel.sendall(b"\r\n")
+                    command = line.decode(errors="replace").strip()
+                    line.clear()
+                    if _normalize_command(command) in {"exit", "logout"}:
+                        channel.send_exit_status(0)
+                        return
+                    result = self.simulator.execute(command)
+                    output = result.stdout + result.stderr
+                    if output:
+                        channel.sendall(output.replace("\r\n", "\n").replace("\n", "\r\n").encode())
+                    channel.sendall(prompt)
+                elif byte in (8, 127):
+                    if line:
+                        line.pop()
+                        channel.sendall(b"\b \b")
+                elif byte == 3:
+                    line.clear()
+                    channel.sendall(b"^C\r\n" + prompt)
+                elif byte == 4 and not line:
+                    channel.send_exit_status(0)
+                    return
+                elif byte >= 32:
+                    if len(line) >= 4096:
+                        channel.sendall(b"\r\n% Input too long\r\n")
+                        channel.send_exit_status(1)
+                        return
+                    line.append(byte)
+                    channel.sendall(bytes((byte,)))
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

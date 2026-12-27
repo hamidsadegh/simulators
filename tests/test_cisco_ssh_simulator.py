@@ -1,4 +1,7 @@
-from cisco_ssh_simulator import CiscoCommandSimulator, PROFILES
+import paramiko
+import pytest
+
+from cisco_ssh_simulator import CiscoCommandSimulator, PROFILES, SimulatorServer
 
 
 def test_iosxe_catalog_loads_show_version():
@@ -69,3 +72,55 @@ def test_unknown_command_is_rejected():
 
     assert result.exit_status == 1
     assert "% Invalid input detected" in result.stderr
+
+
+@pytest.mark.parametrize("platform,version", [
+    ("ios", b"Cisco IOS Software"),
+    ("iosxe", b"Cisco IOS XE Software"),
+    ("nxos", b"Cisco Nexus Operating System"),
+])
+def test_interactive_shell_and_exec_authentication(platform, version):
+    server = SimulatorServer(platform=platform, host="127.0.0.1", port=0).start()
+    client = paramiko.SSHClient()
+    client.get_host_keys().add(
+        f"[127.0.0.1]:{server.port}", server._host_key.get_name(), server._host_key,
+    )
+    try:
+        with pytest.raises(paramiko.AuthenticationException):
+            client.connect("127.0.0.1", port=server.port, username="admin",
+                           password="invalid", look_for_keys=False, allow_agent=False, timeout=5)
+        client.close()
+        client.connect("127.0.0.1", port=server.port, username="admin",
+                       password="admin", look_for_keys=False, allow_agent=False, timeout=5)
+        _, stdout, stderr = client.exec_command("show version")
+        assert version in stdout.read()
+        assert stdout.channel.recv_exit_status() == 0
+        assert not stderr.read()
+
+        with client.invoke_shell(term="xterm", width=80, height=24) as shell:
+            shell.settimeout(5)
+            prompt = server.profile.prompt.encode()
+
+            def read_prompt():
+                output = b""
+                while not output.endswith(prompt):
+                    chunk = shell.recv(65536)
+                    assert chunk, "Terminal closed before prompt"
+                    output += chunk
+                return output
+
+            assert read_prompt() == prompt
+            shell.resize_pty(width=100, height=40)
+            shell.sendall(b"terminal width 511\r\n")
+            assert read_prompt() == b"terminal width 511\r\n" + prompt
+            shell.sendall(b"show versiox\x7fn\r")
+            assert version in read_prompt()
+            shell.sendall(b"write erase\n")
+            assert b"% Invalid input detected" in read_prompt()
+            shell.sendall(b"unfinished\x03")
+            assert b"^C" in read_prompt()
+            shell.sendall(b"logout\r")
+            assert shell.recv_exit_status() == 0
+    finally:
+        client.close()
+        server.stop()
