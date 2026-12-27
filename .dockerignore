@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!pyproject.toml
+!README.md
+!cisco_ssh_simulator.py
+!100_top_show_commands_output_cisco_iosxe.txt
+!100_top_show_commands_output_cisco_nxos.txt

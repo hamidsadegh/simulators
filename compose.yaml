@@ -1,0 +1,22 @@
+x-simulator: &simulator
+  build: .
+  image: cisco-show-command-simulators:local
+
+services:
+  iosxe:
+    <<: *simulator
+    command: ["--platform", "iosxe"]
+    ports:
+      - "127.0.0.1:2222:2222"
+
+  nxos:
+    <<: *simulator
+    command: ["--platform", "nxos"]
+    ports:
+      - "127.0.0.1:2223:2222"
+
+  ios:
+    <<: *simulator
+    command: ["--platform", "ios"]
+    ports:
+      - "127.0.0.1:2224:2222"

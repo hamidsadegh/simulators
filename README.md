@@ -3,6 +3,42 @@
 Local SSH simulators for Cisco IOS, IOS-XE, and NX-OS read-only diagnostics.
 Supports both SSH exec requests and interactive PTY/shell connections with Cisco prompts.
 
+## Run with Docker
+
+With Docker and Docker Compose installed, build and start all three simulators:
+
+```bash
+docker compose up --build -d
+```
+
+| Platform | SSH address | Host port |
+| --- | --- | --- |
+| IOS-XE | `127.0.0.1` | `2222` |
+| NX-OS | `127.0.0.1` | `2223` |
+| IOS | `127.0.0.1` | `2224` |
+
+Each service listens on port `2222` inside its container. The published ports
+are bound to localhost. Other containers on the same Compose network can connect
+using the service names `iosxe`, `nxos`, and `ios` on port `2222`.
+
+To start only one platform, inspect logs, or stop the services:
+
+```bash
+docker compose up --build -d nxos
+docker compose logs -f nxos
+docker compose down
+```
+
+You can also run the image directly and pass the simulator's CLI arguments:
+
+```bash
+docker build -t cisco-show-command-simulators:local .
+docker run --rm -p 127.0.0.1:2223:2222 cisco-show-command-simulators:local --platform nxos --username admin --password admin
+```
+
+The image includes both command catalog files. Rebuild it after changing a catalog.
+All Docker services use the default `admin` / `admin` lab credentials.
+
 ## Start a Simulator
 
 IOS-XE:
