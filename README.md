@@ -94,4 +94,9 @@ The IOS-XE and NX-OS simulators load command outputs from:
 - `100_top_show_commands_output_cisco_iosxe.txt`
 - `100_top_show_commands_output_cisco_nxos.txt`
 
+The catalogs use documentation-range IP addresses, synthetic hardware addresses,
+lab interface descriptions and VLAN identifiers, and generic login banners.
+The memory and system log samples have also been replaced with synthetic output.
+Standard protocol addresses, default/reserved VLANs, and vendor information are retained.
+
 Keep these files sanitized. Do not add real passwords, tokens, private keys, public IPs, or sensitive customer data.

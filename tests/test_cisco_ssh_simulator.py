@@ -45,7 +45,7 @@ def test_iosxe_accepts_running_config_interface_commands():
 
     assert result.exit_status == 0
     assert "interface GigabitEthernet1/0/1" in result.stdout
-    assert "description r122 ks-controller" in result.stdout
+    assert "description lab-port-01" in result.stdout
     assert "interface GigabitEthernet1/0/2" not in result.stdout
 
 
@@ -72,6 +72,20 @@ def test_unknown_command_is_rejected():
 
     assert result.exit_status == 1
     assert "% Invalid input detected" in result.stderr
+
+
+@pytest.mark.parametrize("platform,vlan,interface", [
+    ("iosxe", 368, "Gi1/0/1"),
+    ("nxos", 305, "Eth1/1"),
+])
+def test_sanitized_vlan_references_are_consistent(platform, vlan, interface):
+    simulator = CiscoCommandSimulator(PROFILES[platform])
+
+    assert f"switchport access vlan {vlan}" in simulator.execute("show running-config").stdout
+    assert f"Access Mode VLAN: {vlan}" in simulator.execute("show interfaces switchport").stdout
+    vlan_output = simulator.execute("show vlan brief").stdout
+    assert any(line.startswith(f"{vlan} ") and interface in line for line in vlan_output.splitlines())
+    assert f"VLAN{vlan:04d}" in simulator.execute("show spanning-tree").stdout
 
 
 @pytest.mark.parametrize("platform,version", [
